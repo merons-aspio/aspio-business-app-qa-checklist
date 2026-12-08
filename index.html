@@ -16,11 +16,13 @@
   <div class="tb-logo" aria-hidden="true">A</div>
   <div class="tb-brand"><b>Aspio</b><span>Business App QA</span></div>
   <nav class="tb-nav" aria-label="Sections">
-    <button type="button" data-tb-page="tracker" aria-pressed="true">Bug tracker</button>
+    <button type="button" data-tb-page="tracker" aria-pressed="true">Bug tracker<span class="tb-navcnt" id="navBugCnt" hidden></span></button>
+    <button type="button" data-tb-page="checks" aria-pressed="false">Checklists<span class="tb-navcnt" id="navCheckCnt" hidden></span></button>
     <button type="button" data-tb-page="check" aria-pressed="false">QA checklist</button>
   </nav>
   <div class="tb-sp"></div>
   <button type="button" class="tb-btn" id="topAdd" title="Log a bug (B)"><span class="tb-ic" aria-hidden="true">＋</span><span class="tb-lbl">Add bug</span><span class="tb-cnt" id="topAddCnt" hidden></span><span class="tb-kb">B</span></button>
+  <button type="button" class="tb-btn tb-ghost" id="topAddCheck" title="Add a checklist (C)"><span class="tb-ic" aria-hidden="true">＋</span><span class="tb-lbl">Add checklist</span><span class="tb-kb">C</span></button>
   <button type="button" class="tb-btn tb-ghost" id="topExport" title="Export tracker bugs"><span class="tb-ic" aria-hidden="true">⇩</span><span class="tb-lbl">Export</span></button>
   <span class="tb-sync"><span class="tb-dot" id="topSyncDot" data-state="local"></span><span class="tb-lbl" id="topSyncTxt">Local only</span></span>
   <button type="button" class="tb-icon" id="topTheme" aria-label="Switch to dark mode" title="Switch theme">☾</button>
@@ -35,6 +37,7 @@
     <button type="button" class="tb-icon" id="topGear" aria-label="Admin settings" title="MCP server">⚙</button>
     <div class="tb-pop" id="topGearPop" role="menu">
       <div>Admin tools</div>
+      <button type="button" data-ai-rules>AI helper rules</button>
       <button type="button" data-mcp-open>MCP server settings</button>
     </div>
   </div>
@@ -54,13 +57,29 @@
 <div id="pgTracker" hidden>
 <div class="tk-app" id="tkApp">
   <div class="tk-main">
-    <div class="tk-creed"><b>Quality is our culture.</b> Log every bug while it is fresh, give it a severity and a status, and keep the team honest.</div>
+    <div class="tk-creed"><b>Quality is our culture.</b> We take pride in our work, and every bug you catch protects the people who rely on what we build.</div>
+    <div class="tk-lbar" id="tkLbar"></div>
     <div class="tk-kpis" id="tkKpis"></div>
     <div class="tk-stats" id="tkFilters"></div>
     <div class="tk-list" id="tkList"></div>
   </div>
   <aside class="tk-aside" aria-label="Bug details">
     <div class="tk-panel-in" id="tkPanel"></div>
+  </aside>
+</div>
+</div>
+
+<div id="pgChecks" hidden>
+<div class="tk-app" id="ckApp">
+  <div class="tk-main">
+    <div class="tk-creed"><b>Quality is our culture.</b> We take pride in our work, and every checklist you finish protects the people who rely on what we build.</div>
+    <div class="tk-lbar" id="ckLbar"></div>
+    <div class="tk-kpis" id="ckKpis"></div>
+    <div class="tk-stats" id="ckFilters"></div>
+    <div class="tk-list" id="ckList"></div>
+  </div>
+  <aside class="tk-aside" aria-label="Checklist details">
+    <div class="tk-panel-in" id="ckPanel"></div>
   </aside>
 </div>
 </div>
@@ -246,8 +265,8 @@
     </div>
     <div class="tk-mf">
       <button type="button" class="tk-btn tk-ghost" id="tkNCancel">Cancel</button>
-      <button type="button" class="tk-btn tk-ghost" id="tkNAgain">Save &amp; add another</button>
-      <button type="button" class="tk-btn" id="tkNSave">Save bug</button>
+      <button type="button" class="tk-btn tk-ghost" id="tkNSave" title="Ctrl/Cmd + Shift + Enter">Log &amp; close</button>
+      <button type="button" class="tk-btn" id="tkNAgain" title="Ctrl/Cmd + Enter">Log &amp; add another</button>
     </div>
   </div>
 </div>
@@ -273,6 +292,52 @@
 </div>
 
 <div class="tk-toast" id="tkToast" role="status" aria-live="polite"></div>
+
+<div class="tk-scrim" id="ckScrim" role="dialog" aria-modal="true" aria-labelledby="ckMt">
+  <div class="tk-modal">
+    <div class="tk-mh"><h2 id="ckMt">Add a checklist</h2><button type="button" class="tk-icon" id="ckMx" aria-label="Close">✕</button></div>
+    <div class="tk-mb">
+      <div class="tk-fld"><label for="ckNTitle">What should be tested?</label><input id="ckNTitle" type="text" placeholder="e.g. New discount code flow at checkout" autocomplete="off"></div>
+      <div class="tk-fld"><label>Priority</label><div class="tk-sevs" id="ckNPri"></div></div>
+      <div class="tk-fld"><label>Labels (optional)</label><div class="tk-tags" id="ckNTags"></div><datalist id="ckLabels"></datalist></div>
+      <div class="tk-fld"><label for="ckNSteps">Steps to test (one per line)</label><textarea id="ckNSteps" placeholder="Open Bookings and tap New booking&#10;Apply code SAVE10&#10;Confirm the total updates"></textarea><div style="font-size:12px;color:var(--tk-mute);margin-top:5px">Write for a non-technical tester: plain words, what to tap, and what should appear. No code.</div></div>
+      <div class="tk-fld"><label for="ckNNotes">Guide and notes (optional)</label><textarea id="ckNNotes" placeholder="What changed, test data to use, expected results..."></textarea></div>
+      <div class="tk-fld"><label>Screenshots</label><div class="tk-shots" id="ckNShots"></div><div class="tk-drop" id="ckNDrop">Drop an image here, paste it, or <button type="button" class="tk-link" id="ckNPick">browse</button><input type="file" id="ckNFile" accept="image/*" multiple hidden></div></div>
+    </div>
+    <div class="tk-mf">
+      <button type="button" class="tk-btn tk-ghost" id="ckNCancel">Cancel</button>
+      <button type="button" class="tk-btn tk-ghost" id="ckNClose" title="Ctrl/Cmd + Shift + Enter">Add &amp; close</button>
+      <button type="button" class="tk-btn" id="ckNAgain" title="Ctrl/Cmd + Enter">Add &amp; add another</button>
+    </div>
+  </div>
+</div>
+
+<div class="tk-scrim" id="ckCf" role="alertdialog" aria-modal="true" aria-labelledby="ckCft">
+  <div class="tk-modal" style="max-width:420px">
+    <div class="tk-mh"><h2 id="ckCft">Discard this checklist?</h2></div>
+    <div class="tk-mb"><p style="margin:0;color:var(--tk-mute)">Your draft has unsaved details. Discard it?</p></div>
+    <div class="tk-mf"><button type="button" class="tk-btn tk-ghost" id="ckCfKeep">Keep editing</button><button type="button" class="tk-btn" id="ckCfDiscard">Discard</button></div>
+  </div>
+</div>
+
+<div class="tk-scrim" id="rulesScrim" role="dialog" aria-modal="true" aria-labelledby="rulesMt">
+  <div class="tk-modal" style="max-width:620px">
+    <div class="tk-mh"><h2 id="rulesMt">AI helper rules</h2><button type="button" class="tk-icon" id="rulesX" aria-label="Close">✕</button></div>
+    <div class="tk-mb">
+      <p style="margin:0 0 14px;color:var(--tk-mute)">These rules are handed to any connected AI helper (like Claude or ChatGPT) whenever it adds a checklist. Only you, the owner, can change them.</p>
+      <div class="tk-fld"><label for="rulesText">Checklist rules</label><textarea id="rulesText" style="min-height:300px;line-height:1.55"></textarea></div>
+    </div>
+    <div class="tk-mf"><button type="button" class="tk-btn tk-ghost" id="rulesReset">Reset to default</button><button type="button" class="tk-btn" id="rulesSave">Save rules</button></div>
+  </div>
+</div>
+
+<div class="tk-scrim" id="rulesCf" role="alertdialog" aria-modal="true" aria-labelledby="rulesCft">
+  <div class="tk-modal" style="max-width:420px">
+    <div class="tk-mh"><h2 id="rulesCft">Discard rule changes?</h2></div>
+    <div class="tk-mb"><p style="margin:0;color:var(--tk-mute)">Your changes to the AI helper rules haven't been saved yet.</p></div>
+    <div class="tk-mf"><button type="button" class="tk-btn tk-ghost" id="rulesCfKeep">Keep editing</button><button type="button" class="tk-btn" id="rulesCfDiscard">Discard</button></div>
+  </div>
+</div>
 
 <div id="printArea"></div>
 <script type="module" src="/src/main.ts"></script>

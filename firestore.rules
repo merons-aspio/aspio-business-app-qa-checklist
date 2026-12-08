@@ -21,8 +21,22 @@ service cloud.firestore {
         allow read, write: if isAspio();
       }
 
-      match /{document=**} {
+      // Checklists ("test guides") — same team-wide access as bugs.
+      match /checklists/{checkId} {
         allow read, write: if isAspio();
+      }
+
+      // AI-helper rules: readable by the team, writable only by the owner.
+      // The blanket rule below must exclude this path, otherwise any Aspio
+      // user could write it too (Firestore matches combine with OR).
+      match /meta/aiRules {
+        allow read: if isAspio();
+        allow write: if isMcpAdmin();
+      }
+
+      match /{document=**} {
+        allow read: if isAspio();
+        allow write: if isAspio() && !request.path.matches('.*/meta/aiRules$');
       }
     }
 

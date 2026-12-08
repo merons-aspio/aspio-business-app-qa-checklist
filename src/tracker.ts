@@ -7,10 +7,19 @@
  * screenshots are uploaded to Firebase Storage, with IndexedDB kept as the
  * offline cache. Deletes are soft (tombstones) so they cannot be resurrected.
  */
-import { $, esc } from "./lib/dom";
+import { $, esc, anyModalOpen } from "./lib/dom";
 import { addImgs, imgDel, imgGet, pastedImages } from "./lib/images";
 import { nextTrackerSeq, syncTracker } from "./sync";
 import { deleteTrackerImages, uploadTrackerImage } from "./lib/storage";
+import {
+  activeLabels,
+  clearLabelFilter,
+  getLabelFilter,
+  labelChips,
+  matchesLabel,
+  toggleLabelFilter,
+} from "./area";
+import { canonicalLabel, labelKey } from "./shared/labels";
 
 type Sev = "Critical" | "High" | "Medium" | "Low";
 type Stat = "Open" | "In progress" | "Fixed";
@@ -292,12 +301,31 @@ export function clearTrackerCache(): void {
 
 /* ===== Rendering ===== */
 
+const visibleBugs = (): TrackerBug[] =>
+  bugs.filter((b) => !b.deleted && matchesLabel(b));
+
 function render(): void {
   renderLabels();
+  renderLabelBar();
   renderKpis();
   renderFilters();
   renderList();
   renderPanel();
+}
+
+function renderLabelBar(): void {
+  const el = $("#tkLbar");
+  if (!el) return;
+  const { chips, noLabel } = labelChips(bugs.filter((b) => !b.deleted));
+  const lf = getLabelFilter();
+  let html = `<span class="tk-lcap">Labels</span><button type="button" class="tk-chip ${lf.size ? "" : "on"}" data-tk-l="*">All</button>`;
+  for (const c of chips) {
+    html += `<button type="button" class="tk-chip ${c.selected ? "on" : ""}" data-tk-l="${esc(c.key)}">${esc(c.label)} ${c.count}</button>`;
+  }
+  if (noLabel || lf.has("")) {
+    html += `<button type="button" class="tk-chip ${lf.has("") ? "on" : ""}" data-tk-l="">No label ${noLabel}</button>`;
+  }
+  el.innerHTML = html;
 }
 
 function renderLabels(): void {
@@ -316,10 +344,17 @@ function updateAddBadge(): void {
   el.className = "tb-cnt" + (count >= HEAVY_DAY ? " hot" : "");
   el.title =
     count >= HEAVY_DAY ? "Heavy bug day" : count + " found today";
+
+  const open = bugs.filter((b) => !b.deleted && b.status !== "Fixed").length;
+  const nav = $("#navBugCnt");
+  if (nav) {
+    nav.hidden = !open;
+    nav.textContent = String(open);
+  }
 }
 
 function renderKpis(): void {
-  const live = bugs.filter((b) => !b.deleted);
+  const live = visibleBugs();
   const t = live.filter((b) => b.date === today()).length;
   const y = live.filter((b) => b.date === isoDate(1)).length;
   const open = live.filter((b) => b.status !== "Fixed");
@@ -375,7 +410,7 @@ function renderKpis(): void {
 }
 
 function renderFilters(): void {
-  const live = bugs.filter((b) => !b.deleted);
+  const live = visibleBugs();
   const all = ["All", ...STAT];
   $("#tkFilters").innerHTML = all
     .map(
@@ -393,8 +428,7 @@ function metaHtml(b: TrackerBug): string {
 }
 
 function renderList(): void {
-  const live = bugs
-    .filter((b) => !b.deleted)
+  const live = visibleBugs()
     .filter((b) => filter === "All" || b.status === filter)
     .sort(
       (a, b) =>
@@ -690,7 +724,7 @@ function setSev(s: Sev): void {
 }
 
 function openModal(): void {
-  newLabels = [];
+  newLabels = activeLabels();
   newShots = [];
   const tags = $("#tkNTags") as HTMLElement | null;
   if (tags) tagBox(tags, newLabels, () => {});
@@ -702,6 +736,24 @@ function openModal(): void {
   setSev("Medium");
   $("#tkScrim")?.classList.add("show");
   setTimeout(() => title?.focus(), 50);
+}
+
+/**
+ * Open the add-bug dialog prefilled from a checklist ("Found a bug? Log it").
+ */
+export function openBugPrefilled(title: string, labels: string[]): void {
+  newLabels = labels.map(canonicalLabel).filter(Boolean);
+  newShots = [];
+  const tags = $("#tkNTags") as HTMLElement | null;
+  if (tags) tagBox(tags, newLabels, () => {});
+  drawNewShots();
+  const t = $("#tkNTitle") as HTMLInputElement | null;
+  const desc = $("#tkNDesc") as HTMLTextAreaElement | null;
+  if (t) t.value = title;
+  if (desc) desc.value = "";
+  setSev("Medium");
+  $("#tkScrim")?.classList.add("show");
+  setTimeout(() => t?.focus(), 50);
 }
 
 function closeModal(): void {
@@ -752,13 +804,9 @@ async function saveBug(again: boolean): Promise<void> {
   if (again) {
     newShots = [];
     drawNewShots();
-    newLabels = [];
-    const tags = $("#tkNTags") as HTMLElement | null;
-    if (tags) tagBox(tags, newLabels, () => {});
     if (titleEl) titleEl.value = "";
     const desc = $("#tkNDesc") as HTMLTextAreaElement | null;
     if (desc) desc.value = "";
-    setSev("Medium");
     render();
     toast(
       "Bug logged. " +
@@ -768,16 +816,25 @@ async function saveBug(again: boolean): Promise<void> {
     titleEl?.focus();
   } else {
     closeModal();
-    sel = bug.id;
+    if (matchesLabel(bug)) sel = bug.id;
     render();
+    if (!matchesLabel(bug)) toast("Bug logged. It is hidden by your label filter.");
   }
 }
 
 /* ===== Export ===== */
 
-const labelSet = (): string[] => [
-  ...new Set(bugs.filter((b) => !b.deleted).flatMap((b) => b.labels)),
-].sort();
+const labelSet = (): string[] => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const l of bugs.filter((b) => !b.deleted).flatMap((b) => b.labels)) {
+    const k = labelKey(l);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(l);
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+};
 
 const optsOf = (k: "sev" | "st" | "lb"): string[] =>
   k === "sev" ? Object.keys(SEV) : k === "st" ? [...STAT] : ["", ...labelSet()];
@@ -835,11 +892,18 @@ function drawExport(): void {
 }
 
 function openExport(): void {
+  const lf = getLabelFilter();
   ex = {
     when: "all",
     sev: new Set(optsOf("sev")),
     st: new Set(STAT),
-    lb: new Set(optsOf("lb")),
+    lb: new Set(
+      lf.size
+        ? optsOf("lb").filter((v) =>
+            v === "" ? lf.has("") : lf.has(labelKey(v))
+          )
+        : optsOf("lb")
+    ),
   };
   drawExport();
   $("#tkExScrim")?.classList.add("show");
@@ -1264,7 +1328,8 @@ export function initTracker(): void {
       }
       return;
     }
-    sel = row.dataset.tkId || null;
+    const id = row.dataset.tkId || null;
+    sel = sel === id ? null : id;
     render();
   });
   $("#tkList")?.addEventListener("keydown", (e) => {
@@ -1280,6 +1345,15 @@ export function initTracker(): void {
       filter = f;
       render();
     }
+  });
+  $("#tkLbar")?.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest("[data-tk-l]") as HTMLElement | null;
+    if (!b) return;
+    const v = b.dataset.tkL;
+    if (v === "*") clearLabelFilter();
+    else toggleLabelFilter(v);
+    sel = null;
+    render();
   });
   $("#tkKpis")?.addEventListener("click", (e) => {
     const k = (e.target as HTMLElement).closest("[data-tk-kf]") as HTMLElement | null;
@@ -1414,7 +1488,7 @@ export function initTracker(): void {
   });
 
   document.addEventListener("paste", (e) => {
-    if ($("#pgTracker")?.hidden) return;
+    if ($("#pgTracker")?.hidden && !$("#tkScrim")?.classList.contains("show")) return;
     const p = pastedImages(e);
     if (!p.files.length) return;
     if ($("#tkScrim")?.classList.contains("show")) {
@@ -1430,18 +1504,17 @@ export function initTracker(): void {
   });
 
   document.addEventListener("keydown", (e) => {
-    if ($("#pgTracker")?.hidden) return;
     const modalOpen = Boolean($("#tkScrim")?.classList.contains("show"));
     const exportOpen = Boolean($("#tkExScrim")?.classList.contains("show"));
+    const cfOpen = Boolean($("#tkCf")?.classList.contains("show"));
+    if ($("#pgTracker")?.hidden && !modalOpen && !exportOpen && !cfOpen) return;
     const target = e.target as HTMLElement;
     const tag = target.tagName || "";
     const typing =
       /INPUT|TEXTAREA|SELECT/.test(tag) || target.isContentEditable;
     if (
       !typing &&
-      !modalOpen &&
-      !exportOpen &&
-      !$("#tkCf")?.classList.contains("show") &&
+      !anyModalOpen() &&
       !e.ctrlKey &&
       !e.metaKey &&
       !e.altKey &&
@@ -1456,7 +1529,7 @@ export function initTracker(): void {
       (($(e.shiftKey ? "#tkNSave" : "#tkNAgain") as HTMLElement)).click();
     }
     if (e.key === "Escape") {
-      if ($("#tkCf")?.classList.contains("show")) {
+      if (cfOpen) {
         $("#tkCf")?.classList.remove("show");
         return;
       }
@@ -1468,11 +1541,36 @@ export function initTracker(): void {
         closeExport();
         return;
       }
-      if (sel) {
+      if (sel && !anyModalOpen()) {
         sel = null;
         render();
       }
     }
+  });
+
+  // Enter in the title field = "Log & add another" (same as Ctrl/Cmd+Enter).
+  $("#tkScrim")?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || e.ctrlKey || e.metaKey) return;
+    const t = e.target as HTMLElement;
+    if (t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.closest(".tk-tags")) return;
+    e.preventDefault();
+    void saveBug(true);
+  });
+
+  // Close the panel when clicking empty space (not the panel, rows or controls).
+  document.addEventListener("click", (e) => {
+    if ($("#pgTracker")?.hidden) return;
+    const app = $("#tkApp");
+    if (!app || !app.classList.contains("open")) return;
+    const t = e.target as HTMLElement;
+    if (
+      t.closest(
+        ".tk-aside, .tk-row, button, input, select, textarea, label, a, .tk-scrim, .tb-pop, .tk-tags"
+      )
+    )
+      return;
+    sel = null;
+    render();
   });
 
   // Retry pending uploads when the connection comes back.

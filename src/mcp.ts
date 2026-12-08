@@ -7,7 +7,7 @@ import {
 import type { User } from "firebase/auth";
 import { getFirebase } from "./firebase";
 
-const MCP_ADMIN = "meron.s@aspio.se";
+export const MCP_ADMIN = "meron.s@aspio.se";
 const LS_KEY = "aspio-mcp-key";
 const MCP_KEY_DOC = "singleton"; // stable single-admin key slot — not tied to a person's name
 
@@ -154,7 +154,7 @@ function showMcpPanel(): void {
   // NOTE: This list must stay in sync with the page IDs managed in main.ts.
   // If a new page is added in main.ts, add its ID here too, or the new panel
   // will stay visible underneath the MCP tab.
-  ["pgTracker", "pgCheck", "pgFeat", "pgLast", "pgDevelop", "pgMarketplace"].forEach((id) => {
+  ["pgTracker", "pgChecks", "pgCheck", "pgFeat", "pgLast", "pgDevelop", "pgMarketplace"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = true;
   });
@@ -256,7 +256,7 @@ function renderPanel(hasDoc: boolean, localToken: string): void {
       </details>
 
       <details class="mcp-detail">
-        <summary>Available tools (6)</summary>
+        <summary>Available tools (9)</summary>
         <div class="mcp-detail-body">
           <ul class="mcp-tools-list">
             <li><code>qa_list_tests</code> — List all test IDs and statuses (optional status filter)</li>
@@ -264,6 +264,9 @@ function renderPanel(hasDoc: boolean, localToken: string): void {
             <li><code>qa_update_test</code> — Update a test's status and/or notes</li>
             <li><code>qa_list_bugs</code> — List all logged bugs</li>
             <li><code>qa_add_bug</code> — Add a new bug report</li>
+            <li><code>qa_add_checklist</code> — Add a checklist (priority, labels, steps)</li>
+            <li><code>qa_list_checklists</code> — List all checklists (optional status/label filter)</li>
+            <li><code>qa_update_checklist</code> — Update a checklist's title/priority/labels/steps/notes</li>
             <li><code>qa_summary</code> — Return pass/fail/blocked/not-tested counts</li>
           </ul>
         </div>

@@ -47,6 +47,38 @@ export async function deleteTrackerImages(urls: string[]): Promise<void> {
   }
 }
 
+/** Upload one IndexedDB-cached image for a checklist. Returns the URL or null. */
+export async function uploadCheckImage(idbId: string, checkId: string): Promise<string | null> {
+  const fb = getFirebase();
+  if (!fb?.storage || !isSyncActive()) return null;
+  const o = await imgGet(idbId);
+  if (!o?.url) return null;
+  try {
+    const blob = await (await fetch(o.url)).blob();
+    const r = ref(fb.storage, `tracker/${RUN}/check-${checkId}/${idbId}.jpg`);
+    await uploadBytes(r, blob, { contentType: "image/jpeg" });
+    return await getDownloadURL(r);
+  } catch (err) {
+    console.warn("[checks] screenshot upload failed; keeping it on this device", err);
+    return null;
+  }
+}
+
+/** Best-effort removal of a checklist's uploaded screenshots (soft-delete). */
+export async function deleteCheckImages(urls: string[]): Promise<void> {
+  const fb = getFirebase();
+  if (!fb?.storage || !isSyncActive() || !urls.length) return;
+  for (const url of urls) {
+    const path = pathFromDownloadUrl(url);
+    if (!path) continue;
+    try {
+      await deleteObject(ref(fb.storage, path));
+    } catch {
+      /* already gone / no permission — ignore */
+    }
+  }
+}
+
 /**
  * Extract the Storage object path from a Firebase download URL, e.g.
  * `https://firebasestorage.googleapis.com/v0/b/<bucket>/o/tracker%2F...jpg?alt=media`

@@ -1007,3 +1007,163 @@ button.tk-k:hover {
     display: none !important;
   }
 }
+
+/* ===== Checklists + shared label filter ===== */
+
+.tb-navcnt {
+  display: inline-block;
+  background: var(--tk-accent);
+  color: #fff;
+  border-radius: 99px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  margin-left: 5px;
+  line-height: 1.4;
+  vertical-align: 1px;
+}
+.tb-navcnt[hidden] {
+  display: none !important;
+}
+
+.tk-lbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+  margin-bottom: 14px;
+  scrollbar-width: thin;
+}
+.tk-lbar .tk-chip {
+  white-space: nowrap;
+  flex: none;
+}
+.tk-lcap {
+  font-size: 12px;
+  color: var(--tk-mute);
+  font-weight: 600;
+  margin-right: 2px;
+  flex: none;
+}
+
+.tk-row.ck {
+  grid-template-columns: 4px 1fr auto auto auto;
+}
+.tk-prg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--tk-mute);
+  min-width: 104px;
+}
+.tk-prg .tk-meter {
+  flex: 1;
+  height: 6px;
+  margin-top: 0;
+}
+.tk-st {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--tk-bg);
+  border: 1px solid var(--tk-line);
+  white-space: nowrap;
+}
+.tk-st.fixed {
+  background: var(--tk-ok-soft);
+  color: var(--tk-ok);
+  border-color: transparent;
+}
+.tk-st.progress {
+  background: var(--tk-accent-soft);
+  color: var(--tk-accent);
+  border-color: transparent;
+}
+.tk-rk {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--tk-line);
+  background: var(--tk-bg);
+  color: var(--tk-mute);
+  font-size: 13px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.tk-rk:hover {
+  color: var(--tk-ok);
+  border-color: var(--tk-ok);
+}
+.tk-rk.on {
+  background: var(--tk-ok);
+  color: #fff;
+  border-color: var(--tk-ok);
+}
+
+.tk-kb {
+  font: 600 10px/1 inherit;
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 5px;
+  padding: 3px 5px;
+  margin-left: 2px;
+}
+
+.tk-steps2 {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.tk-steps2 .tk-stp {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--tk-ink);
+  margin: 0;
+}
+.tk-steps2 .tk-stp:hover {
+  background: var(--tk-bg);
+}
+.tk-steps2 .tk-stp input {
+  margin-top: 3px;
+  accent-color: var(--tk-accent);
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.tk-steps2 .tk-stp span {
+  flex: 1;
+}
+.tk-steps2 .tk-stp.dn span {
+  color: var(--tk-mute);
+  text-decoration: line-through;
+}
+.tk-steps2 .tk-stp button {
+  background: none;
+  border: 0;
+  color: var(--tk-mute);
+  font-size: 16px;
+  opacity: 0;
+  padding: 0 4px;
+  cursor: pointer;
+}
+.tk-steps2 .tk-stp:hover button {
+  opacity: 1;
+}
+
+@media (max-width: 560px) {
+  .tk-row.ck {
+    grid-template-columns: 4px 1fr auto;
+  }
+  .tk-row.ck .tk-prg,
+  .tk-row.ck .tk-st {
+    display: none;
+  }
+}

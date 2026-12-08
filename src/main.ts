@@ -25,6 +25,16 @@ import {
   renderTracker,
 } from "./tracker";
 import {
+  applyCheck,
+  applyChecks,
+  clearChecksCache,
+  flushChecks,
+  getLocalChecks,
+  initChecks,
+  renderChecks,
+} from "./checks";
+import { getAiRule, initAiRules, setAiRule } from "./airules";
+import {
   stopSync,
   syncBug,
   syncBugDelete,
@@ -313,26 +323,28 @@ $("#useFeat").onchange=()=>drawScope();$("#expLabel").onchange=()=>refreshExp();
 /* ===== Page navigation ===== */
 const STATUS_TEXT: Record<string,string>={local:"Local only",connecting:"Connecting…",synced:"Synced",saving:"Saving…",offline:"Offline",error:"Sync error"};
 function setHeaderStatus(s){const d=$("#topSyncDot"),t=$("#topSyncTxt");if(d)d.dataset.state=s;if(t)t.textContent=STATUS_TEXT[s]||"Local only"}
-function setHeaderNav(p){document.querySelectorAll<any>("[data-tb-page]").forEach(b=>{const on=b.dataset.tbPage==="tracker"?p==="tracker":p!=="tracker"&&p!=="mcp";b.setAttribute("aria-pressed",String(on))})}
-function pageFromHash(){const h=location.hash;return h==="#features"?"features":h==="#lastweek"?"lastweek":h==="#develop"?"develop":h==="#marketplace"?"marketplace":h==="#tracker"||h===""||h==="#"? "tracker":"check"}
+function setHeaderNav(p){document.querySelectorAll<any>("[data-tb-page]").forEach(b=>{const k=b.dataset.tbPage;const on=k==="tracker"?p==="tracker":k==="checks"?p==="checks":p!=="tracker"&&p!=="checks"&&p!=="mcp";b.setAttribute("aria-pressed",String(on))})}
+function pageFromHash(){const h=location.hash;return h==="#features"?"features":h==="#lastweek"?"lastweek":h==="#develop"?"develop":h==="#marketplace"?"marketplace":h==="#checks"?"checks":h==="#tracker"||h===""||h==="#"? "tracker":"check"}
 function showPage(p){curPage=p;
  $("#pgTracker").hidden=p!=="tracker";
+ $("#pgChecks").hidden=p!=="checks";
  $("#pgCheck").hidden=p!=="check";
  $("#pgFeat").hidden=p!=="features";
  $("#pgLast").hidden=p!=="lastweek";
  $("#pgDevelop").hidden=p!=="develop";
  $("#pgMarketplace").hidden=p!=="marketplace";
- const hero=document.getElementById("hero");if(hero)hero.hidden=p==="tracker";
+ const hero=document.getElementById("hero");if(hero)hero.hidden=p==="tracker"||p==="checks";
  if(p!=="tracker"){["tkScrim","tkExScrim","tkCf"].forEach(id=>document.getElementById(id)?.classList.remove("show"))}
+ if(p!=="checks"){["ckScrim","ckCf"].forEach(id=>document.getElementById(id)?.classList.remove("show"))}
  setHeaderNav(p);
  // pgMcp is managed by mcp.ts; hide it whenever a non-mcp page is selected.
  const pgMcp=document.getElementById("pgMcp");if(pgMcp&&p!=="mcp")pgMcp.hidden=true;
  document.querySelectorAll<any>(".tabs button").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===p)));
  $("#heroP").innerHTML=p==="features"?"Test what's new. Tick the basics, then log every bug, content issue or idea with labels.":p==="lastweek"?"Last week's changes - run the tracked test cards for changes landing on main.":p==="develop"?"Develop branch - run the tracked test cards for origin/develop.":p==="marketplace"?"Marketplace - run the tracked test cards for deals, favorites, booking, reviews, search, and localization.":"Tap <b>Pass</b> or <b>Fail</b> on each test. Open a card only when you need the steps or want to leave a note.";
  window.scrollTo({top:0});
- if(p==="tracker")renderTracker();else if(p==="check")render();else if(p==="features")drawFeatList();else if(p==="lastweek")renderLast();else if(p==="develop")renderDevelop();else if(p==="marketplace")renderMarketplace()}
+ if(p==="tracker")renderTracker();else if(p==="checks")renderChecks();else if(p==="check")render();else if(p==="features")drawFeatList();else if(p==="lastweek")renderLast();else if(p==="develop")renderDevelop();else if(p==="marketplace")renderMarketplace()}
 document.querySelectorAll<any>(".tabs button").forEach(b=>b.onclick=()=>{const t=b.dataset.tab;try{location.hash=t==="features"?"features":"check"}catch(e){}showPage(t)});
-document.querySelectorAll<any>("[data-tb-page]").forEach(b=>b.onclick=()=>{const t=b.dataset.tbPage==="tracker"?"tracker":"check";try{location.hash=t==="tracker"?"#tracker":"#checklist"}catch(e){}showPage(t)});
+document.querySelectorAll<any>("[data-tb-page]").forEach(b=>b.onclick=()=>{const t=b.dataset.tbPage;try{location.hash=t==="tracker"?"#tracker":t==="checks"?"#checks":"#checklist"}catch(e){}showPage(t)});
 $("#gotoLast").onclick=()=>{try{location.hash="#lastweek"}catch(e){}showPage("lastweek")};
 $("#gotoDevelop").onclick=()=>{try{location.hash="#develop"}catch(e){}showPage("develop")};
 $("#gotoMarketplace").onclick=()=>{try{location.hash="#marketplace"}catch(e){}showPage("marketplace")};
@@ -347,6 +359,8 @@ $("#exp4").onclick=()=>openExp();
 $("#expMarketplace").onclick=()=>openExp();
 window.addEventListener("hashchange",()=>showPage(pageFromHash()));
 initTracker();
+initChecks();
+initAiRules();
 drawFeatList();drawFeat();showPage(pageFromHash());
 /* ===== Export / print ===== */
 const SCOPES: Array<[string,string,(s:string)=>boolean]>=[["all","All tests",()=>true],["Not tested","Not tested",s=>s==="Not tested"],["Passed","Passed",s=>s==="Passed"],["Failed","Failed",s=>s==="Failed"],["Blocked","Blocked",s=>s==="Blocked"],["attn","Failed + Blocked",s=>s==="Failed"||s==="Blocked"],["Not applicable","N/A",s=>s==="Not applicable"]];
@@ -627,11 +641,13 @@ document.addEventListener("click", (e) => {
 setBeforeSignOut(async () => {
   try {
     await flushTracker();
+    await flushChecks();
   } finally {
     // Stop listeners before clearing the cache so a late snapshot cannot
-    // repopulate team bugs after sign-out.
+    // repopulate team data after sign-out.
     stopSync();
     clearTrackerCache();
+    clearChecksCache();
   }
 });
 setHeaderStatus("local");
@@ -642,7 +658,9 @@ void initBackend({
     extra,
     fIssues,
     tracker: getLocalBugs(),
+    checks: getLocalChecks(),
     labels: LAB,
+    aiRule: getAiRule(),
     meta: {
       featureName: $("#fName").value,
       tester: $("#tester").value,
@@ -658,6 +676,9 @@ void initBackend({
   applyIssues: applyRemoteIssues,
   applyTracker: applyTrackerBugs,
   applyTrackerBug,
+  applyChecks,
+  applyCheck,
+  applyAiRule: (text) => setAiRule(text),
   applyLabels: applyRemoteLabels,
   applyMeta: applyRemoteMeta,
   onStatus: (s) => setHeaderStatus(s),

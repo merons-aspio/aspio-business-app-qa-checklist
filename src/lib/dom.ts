@@ -22,3 +22,21 @@ export const hue = (s: unknown): number => {
   for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360;
   return h;
 };
+
+/** True while any modal/scrim is open (used to gate global shortcuts). */
+export const anyModalOpen = (): boolean => {
+  const scrims = [
+    "#tkScrim",
+    "#tkExScrim",
+    "#tkCf",
+    "#ckScrim",
+    "#ckCf",
+    "#rulesScrim",
+    "#rulesCf",
+  ];
+  if (scrims.some((s) => document.querySelector(s)?.classList.contains("show"))) {
+    return true;
+  }
+  const m = document.querySelector("#modal") as HTMLElement | null;
+  return Boolean(m && !m.hidden);
+};

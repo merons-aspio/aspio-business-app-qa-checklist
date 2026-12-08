@@ -1,8 +1,12 @@
 import type { User } from "firebase/auth";
 import {
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  FieldPath,
   getDocs,
   onSnapshot,
   onSnapshotsInSync,
@@ -10,11 +14,14 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
   writeBatch,
   type Firestore,
   type Unsubscribe,
 } from "firebase/firestore";
 import { getFirebase } from "./firebase";
+import { DEFAULT_AI_RULE } from "./shared/ai";
+import { MCP_ADMIN } from "./mcp";
 
 export type SyncStatus = "local" | "connecting" | "synced" | "saving" | "offline" | "error";
 
@@ -23,7 +30,9 @@ export interface LocalData {
   extra: any[];
   fIssues: any[];
   tracker: any[];
+  checks: any[];
   labels: string[];
+  aiRule: string;
   meta: Record<string, string>;
 }
 
@@ -35,6 +44,9 @@ export interface SyncHandlers {
   applyIssues: (issues: any[]) => void;
   applyTracker: (bugs: any[]) => void;
   applyTrackerBug: (bug: any, removed: boolean) => void;
+  applyChecks: (checks: any[]) => void;
+  applyCheck: (check: any, removed: boolean) => void;
+  applyAiRule: (text: string) => void;
   applyLabels: (labels: string[]) => void;
   applyMeta: (meta: Record<string, any>) => void;
   onStatus: (status: SyncStatus) => void;
@@ -64,6 +76,11 @@ const metaRef = () => doc(db as Firestore, "qaRuns", RUN, "meta", "settings");
 /** Tracker bugs live beside the checklist data, one document per bug. */
 const trackerRef = () => collection(db as Firestore, "qaRuns", RUN, "tracker");
 const trackerSeqRef = () => doc(db as Firestore, "qaRuns", RUN, "meta", "tracker");
+/** Checklists ("test guides"), one document per checklist. */
+const checksRef = () => collection(db as Firestore, "qaRuns", RUN, "checklists");
+const checkSeqRef = () => doc(db as Firestore, "qaRuns", RUN, "meta", "checklist");
+/** AI-helper rules — owner-writable, read by all Aspio users and the MCP server. */
+const aiRuleRef = () => doc(db as Firestore, "qaRuns", RUN, "meta", "aiRules");
 
 /** Normalise a Firestore Timestamp/seconds/number to epoch milliseconds. */
 function toMillis(value: any): number | null {
@@ -93,6 +110,62 @@ export function mapTrackerDoc(data: any, docId: string): Record<string, any> {
     updatedAt: toMillis(data.updatedAt),
     updatedBy: data.updatedBy || "",
   };
+}
+
+/** Map a checklist document (steps map + stepOrder) to the app's array shape. */
+export function mapCheckDoc(data: any, docId: string): Record<string, any> {
+  const stepsMap =
+    data.steps && typeof data.steps === "object" && !Array.isArray(data.steps)
+      ? data.steps
+      : {};
+  const order = Array.isArray(data.stepOrder)
+    ? data.stepOrder
+    : Object.keys(stepsMap);
+  const steps = order.map((id: string) => {
+    const s = stepsMap[id] || {};
+    return {
+      id: String(id),
+      t: s.t || "",
+      d: Boolean(s.d),
+      doneBy: s.doneBy || "",
+      doneAt: toMillis(s.doneAt),
+    };
+  });
+  return {
+    id: data.checkId || docId,
+    seq: typeof data.seq === "number" ? data.seq : null,
+    title: data.title || "",
+    pri: data.pri || "Medium",
+    labels: Array.isArray(data.labels) ? data.labels : [],
+    steps,
+    notes: data.notes || "",
+    shots: Array.isArray(data.shots) ? data.shots : [],
+    pendingShots: [],
+    date: data.date || "",
+    deleted: Boolean(data.deleted),
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+    updatedBy: data.updatedBy || "",
+  };
+}
+
+/** Serialize the app's step array into the Firestore map + order. */
+function checkStepsDoc(steps: any[]): {
+  stepOrder: string[];
+  steps: Record<string, any>;
+} {
+  const stepOrder: string[] = [];
+  const map: Record<string, any> = {};
+  for (const s of steps) {
+    stepOrder.push(s.id);
+    map[s.id] = {
+      t: s.t || "",
+      d: Boolean(s.d),
+      doneBy: s.d ? s.doneBy || "" : "",
+      doneAt: s.d && s.doneAt ? Timestamp.fromMillis(s.doneAt) : null,
+    };
+  }
+  return { stepOrder, steps: map };
 }
 
 function setStatus(status: SyncStatus) {
@@ -289,6 +362,48 @@ export async function startSync(
       (err) => {
         console.warn("[sync] tracker listener failed", err);
         setStatus("error");
+      }
+    )
+  );
+
+  let initialChecks = false;
+  unsubs.push(
+    onSnapshot(
+      checksRef(),
+      (snap) => {
+        if (stopped) return;
+        if (!initialChecks) {
+          if (snap.metadata.fromCache) return;
+          initialChecks = true;
+          handlers?.applyChecks(
+            snap.docs.map((d) => mapCheckDoc(d.data(), d.id))
+          );
+          return;
+        }
+        snap.docChanges().forEach((change) => {
+          handlers?.applyCheck(
+            mapCheckDoc(change.doc.data(), change.doc.id),
+            change.type === "removed"
+          );
+        });
+      },
+      (err) => {
+        console.warn("[sync] checklists listener failed", err);
+        setStatus("error");
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      aiRuleRef(),
+      (snap) => {
+        if (stopped) return;
+        const data = snap.exists() ? snap.data() : {};
+        handlers?.applyAiRule(typeof data.text === "string" ? data.text : "");
+      },
+      (err) => {
+        console.warn("[sync] aiRule listener failed", err);
       }
     )
   );
@@ -510,6 +625,58 @@ async function importLocal(local: LocalData) {
     if (++count >= 400) await commit();
   }
 
+  for (const c of local.checks || []) {
+    const { stepOrder, steps } = checkStepsDoc(c.steps || []);
+    batch.set(doc(db, "qaRuns", RUN, "checklists", safeId(c.id)), {
+      checkId: c.id,
+      seq: typeof c.seq === "number" ? c.seq : null,
+      title: c.title || "",
+      pri: c.pri || "Medium",
+      labels: Array.isArray(c.labels) ? c.labels : [],
+      notes: c.notes || "",
+      shots: Array.isArray(c.shots) ? c.shots : [],
+      stepOrder,
+      steps,
+      date: c.date || "",
+      deleted: Boolean(c.deleted),
+      createdAt: c.createdAt ? Timestamp.fromMillis(c.createdAt) : serverTimestamp(),
+      updatedBy: user.email || "",
+      updatedAt: serverTimestamp(),
+    });
+    if (++count >= 400) await commit();
+  }
+
+  const maxCheckSeq = (local.checks || []).reduce(
+    (max: number, c: any) => Math.max(max, typeof c.seq === "number" ? c.seq : 0),
+    0
+  );
+  if (maxCheckSeq > 0) {
+    batch.set(
+      checkSeqRef(),
+      {
+        seq: maxCheckSeq,
+        updatedBy: user.email || "",
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    if (++count >= 400) await commit();
+  }
+
+  // AI rules are owner-writable, so only import them for the owner account.
+  if ((user.email || "").toLowerCase() === MCP_ADMIN) {
+    batch.set(
+      aiRuleRef(),
+      {
+        text: local.aiRule || DEFAULT_AI_RULE,
+        updatedBy: user.email || "",
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    if (++count >= 400) await commit();
+  }
+
   batch.set(
     metaRef(),
     {
@@ -652,6 +819,162 @@ export async function nextTrackerSeq(): Promise<number | null> {
     console.warn("[sync] could not reserve a tracker number", err);
     return null;
   }
+}
+
+/* ===== Checklists ("test guides") ===== */
+
+/** Signed-in user's email, or "" when signed out (doneBy is informational). */
+export function syncUserEmail(): string {
+  return user?.email || "";
+}
+
+/**
+ * Full write used to create a checklist and to reconcile local-only work on
+ * reconnect. Prefer the granular writers below for ongoing edits.
+ */
+export function syncCheck(check: any): boolean {
+  const ctx = dbReady();
+  if (!ctx) return false;
+  const { stepOrder, steps } = checkStepsDoc(check.steps || []);
+  write(
+    setDoc(doc(ctx.db, "qaRuns", RUN, "checklists", safeId(check.id)), {
+      checkId: check.id,
+      seq: typeof check.seq === "number" ? check.seq : null,
+      title: check.title || "",
+      pri: check.pri || "Medium",
+      labels: Array.isArray(check.labels) ? check.labels : [],
+      notes: check.notes || "",
+      shots: Array.isArray(check.shots) ? check.shots : [],
+      stepOrder,
+      steps,
+      date: check.date || "",
+      deleted: Boolean(check.deleted),
+      createdAt: check.createdAt ? Timestamp.fromMillis(check.createdAt) : serverTimestamp(),
+      updatedBy: ctx.user.email || "",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  return true;
+}
+
+/** Metadata-only update (title/priority/labels/notes/shots) — never touches steps. */
+export function syncCheckMeta(check: any): boolean {
+  const ctx = dbReady();
+  if (!ctx) return false;
+  write(
+    updateDoc(doc(ctx.db, "qaRuns", RUN, "checklists", safeId(check.id)), {
+      title: check.title || "",
+      pri: check.pri || "Medium",
+      labels: Array.isArray(check.labels) ? check.labels : [],
+      notes: check.notes || "",
+      shots: Array.isArray(check.shots) ? check.shots : [],
+      deleted: Boolean(check.deleted),
+      updatedBy: ctx.user.email || "",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  return true;
+}
+
+/** Tick one step via field paths, so concurrent ticks never overwrite each other. */
+export function syncCheckStep(
+  checkId: string,
+  stepId: string,
+  patch: { d: boolean; doneBy?: string; doneAt?: number | null }
+): boolean {
+  const ctx = dbReady();
+  if (!ctx) return false;
+  write(
+    updateDoc(
+      doc(ctx.db, "qaRuns", RUN, "checklists", safeId(checkId)),
+      new FieldPath("steps", stepId, "d"),
+      Boolean(patch.d),
+      new FieldPath("steps", stepId, "doneBy"),
+      patch.d ? ctx.user.email || "" : "",
+      new FieldPath("steps", stepId, "doneAt"),
+      patch.d ? serverTimestamp() : null
+    )
+  );
+  return true;
+}
+
+/** Add a step atomically: set steps.<id> and append its id to stepOrder. */
+export function syncCheckStepAdd(
+  checkId: string,
+  step: { id: string; t: string; d: boolean }
+): boolean {
+  const ctx = dbReady();
+  if (!ctx) return false;
+  write(
+    updateDoc(
+      doc(ctx.db, "qaRuns", RUN, "checklists", safeId(checkId)),
+      new FieldPath("steps", step.id),
+      { t: step.t || "", d: Boolean(step.d) },
+      "stepOrder",
+      arrayUnion(step.id)
+    )
+  );
+  return true;
+}
+
+/** Remove a step atomically: drop steps.<id> and remove its id from stepOrder. */
+export function syncCheckStepRemove(checkId: string, stepId: string): boolean {
+  const ctx = dbReady();
+  if (!ctx) return false;
+  write(
+    updateDoc(
+      doc(ctx.db, "qaRuns", RUN, "checklists", safeId(checkId)),
+      new FieldPath("steps", stepId),
+      deleteField(),
+      "stepOrder",
+      arrayRemove(stepId)
+    )
+  );
+  return true;
+}
+
+/** Reserve the next human-friendly checklist number (serializable transaction). */
+export async function nextCheckSeq(): Promise<number | null> {
+  const ctx = dbReady();
+  if (!ctx) return null;
+  try {
+    return await runTransaction(ctx.db, async (tx) => {
+      const snap = await tx.get(checkSeqRef());
+      const current = snap.exists() ? Number(snap.data().seq) || 0 : 0;
+      const next = current + 1;
+      tx.set(
+        checkSeqRef(),
+        {
+          seq: next,
+          updatedBy: ctx.user.email || "",
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return next;
+    });
+  } catch (err) {
+    console.warn("[sync] could not reserve a checklist number", err);
+    return null;
+  }
+}
+
+/* ===== AI helper rules (owner-writable) ===== */
+
+export function syncAiRule(text: string): void {
+  const ctx = dbReady();
+  if (!ctx) return;
+  write(
+    setDoc(
+      aiRuleRef(),
+      {
+        text: text || DEFAULT_AI_RULE,
+        updatedBy: ctx.user.email || "",
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    )
+  );
 }
 
 export function syncLabels(labels: string[]) {
