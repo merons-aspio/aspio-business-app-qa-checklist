@@ -43,6 +43,68 @@ let syncing = false;
 let status: SyncStatus = "local";
 let syncHandlers: SyncHandlers | null = null;
 
+/* ===== Public account hooks (used by the shared header) ===== */
+
+export interface AccountState {
+  user: User | null;
+  localMode: boolean;
+  enabled: boolean;
+}
+
+let accountSubs: Array<(state: AccountState) => void> = [];
+let beforeSignOut: (() => void | Promise<void>) | null = null;
+
+function accountState(): AccountState {
+  return { user: currentUser, localMode, enabled: firebaseEnabled };
+}
+
+function notifyAccount(): void {
+  const state = accountState();
+  accountSubs.forEach((cb) => {
+    try {
+      cb(state);
+    } catch {
+      /* noop */
+    }
+  });
+}
+
+/** Subscribe to sign-in / sign-out changes. Fires immediately. */
+export function onAccount(cb: (state: AccountState) => void): () => void {
+  accountSubs.push(cb);
+  cb(accountState());
+  return () => {
+    accountSubs = accountSubs.filter((x) => x !== cb);
+  };
+}
+
+/** Register work that must finish before signing out (flush tracker writes). */
+export function setBeforeSignOut(cb: (() => void | Promise<void>) | null): void {
+  beforeSignOut = cb;
+}
+
+/** Header "sign in" affordance. */
+export function requestSignIn(): void {
+  localMode = false;
+  if (currentUser) void activateUser(currentUser);
+  else showGate();
+}
+
+/** Header "sign out" affordance. */
+export function requestSignOut(): void {
+  if (currentUser) void doSignOut();
+}
+
+async function doSignOut(): Promise<void> {
+  try {
+    await beforeSignOut?.();
+  } catch {
+    /* noop */
+  }
+  const fb = getFirebase();
+  if (fb) await signOut(fb.auth);
+}
+
 function ensureGate() {
   if (gate) return gate;
   gate = document.createElement("div");
@@ -52,14 +114,14 @@ function ensureGate() {
   gate.innerHTML = `
     <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
       <div class="auth-mark">Aspio</div>
-      <h2 id="authTitle">QA Checklist</h2>
-      <p class="auth-copy">Sign in with your Aspio Google account to keep the checklist in sync with your team.</p>
+      <h2 id="authTitle">Aspio QA</h2>
+      <p class="auth-copy">Sign in with your Aspio Google account to share the bug tracker and checklist with your team.</p>
       <button type="button" class="auth-btn" id="authGoogle">
         <span class="gdot" aria-hidden="true">G</span> Sign in with Google
       </button>
       <p class="auth-error" id="authError" hidden></p>
       <button type="button" class="auth-link" id="authLocal">Continue without sync</button>
-      <p class="auth-foot">Restricted to <b>@${ALLOWED_DOMAIN}</b> accounts. Screenshots stay on this device.</p>
+      <p class="auth-foot">Restricted to <b>@${ALLOWED_DOMAIN}</b> accounts. Tracker screenshots sync with the team.</p>
     </div>`;
   document.body.appendChild(gate);
 
@@ -156,7 +218,7 @@ function ensureBar() {
     const target = e.target as HTMLElement;
     if (!target.closest("[data-account-action]")) return;
     if (!localMode && currentUser) {
-      void signOut(getFirebase()!.auth);
+      void doSignOut();
       return;
     }
     localMode = false;
@@ -167,6 +229,11 @@ function ensureBar() {
 }
 
 function renderBar() {
+  paintBar();
+  notifyAccount();
+}
+
+function paintBar() {
   const el = ensureBar();
   if (!firebaseEnabled) {
     el.hidden = false;

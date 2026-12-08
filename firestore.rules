@@ -15,6 +15,12 @@ service cloud.firestore {
     match /qaRuns/{runId} {
       allow read, write: if isAspio();
 
+      // Explicit documentation for the shared bug tracker. The blanket rule
+      // below already covers this collection; both use the same Aspio check.
+      match /tracker/{bugId} {
+        allow read, write: if isAspio();
+      }
+
       match /{document=**} {
         allow read, write: if isAspio();
       }

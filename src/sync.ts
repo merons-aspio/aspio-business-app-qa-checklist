@@ -9,6 +9,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   writeBatch,
   type Firestore,
   type Unsubscribe,
@@ -21,6 +22,7 @@ export interface LocalData {
   saved: Record<string, any>;
   extra: any[];
   fIssues: any[];
+  tracker: any[];
   labels: string[];
   meta: Record<string, string>;
 }
@@ -31,6 +33,8 @@ export interface SyncHandlers {
   applyTest: (id: string, data: any, removed: boolean) => void;
   applyBugs: (bugs: any[]) => void;
   applyIssues: (issues: any[]) => void;
+  applyTracker: (bugs: any[]) => void;
+  applyTrackerBug: (bug: any, removed: boolean) => void;
   applyLabels: (labels: string[]) => void;
   applyMeta: (meta: Record<string, any>) => void;
   onStatus: (status: SyncStatus) => void;
@@ -57,6 +61,39 @@ const testsRef = () => collection(db as Firestore, "qaRuns", RUN, "tests");
 const bugsRef = () => collection(db as Firestore, "qaRuns", RUN, "bugs");
 const issuesRef = () => collection(db as Firestore, "qaRuns", RUN, "issues");
 const metaRef = () => doc(db as Firestore, "qaRuns", RUN, "meta", "settings");
+/** Tracker bugs live beside the checklist data, one document per bug. */
+const trackerRef = () => collection(db as Firestore, "qaRuns", RUN, "tracker");
+const trackerSeqRef = () => doc(db as Firestore, "qaRuns", RUN, "meta", "tracker");
+
+/** Normalise a Firestore Timestamp/seconds/number to epoch milliseconds. */
+function toMillis(value: any): number | null {
+  if (value == null) return null;
+  if (typeof value === "number") return value;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.seconds === "number") return value.seconds * 1000;
+  return null;
+}
+
+/** Map a tracker document to the shape the app keeps in memory/localStorage. */
+export function mapTrackerDoc(data: any, docId: string): Record<string, any> {
+  return {
+    id: data.bugId || docId,
+    seq: typeof data.seq === "number" ? data.seq : null,
+    title: data.title || "",
+    sev: data.sev || "Medium",
+    labels: Array.isArray(data.labels) ? data.labels : [],
+    status: data.status || "Open",
+    date: data.date || "",
+    desc: data.desc || "",
+    notes: data.notes || "",
+    shots: Array.isArray(data.shots) ? data.shots : [],
+    pendingShots: [],
+    deleted: Boolean(data.deleted),
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+    updatedBy: data.updatedBy || "",
+  };
+}
 
 function setStatus(status: SyncStatus) {
   handlers?.onStatus(status);
@@ -104,6 +141,11 @@ function clearTimers() {
 function dbReady(): { db: Firestore; user: User } | null {
   if (!db || !user || stopped) return null;
   return { db, user };
+}
+
+/** True only while a signed-in sync session is active (gates Storage uploads). */
+export function isSyncActive(): boolean {
+  return dbReady() !== null;
 }
 
 /* ===== Auth lifecycle ===== */
@@ -217,6 +259,40 @@ export async function startSync(
     )
   );
 
+  let initialTracker = false;
+  unsubs.push(
+    onSnapshot(
+      trackerRef(),
+      (snap) => {
+        if (stopped) return;
+        if (!initialTracker) {
+          // Same guard as the other collections: never let an empty cache
+          // snapshot replace local work before the server has answered.
+          if (snap.metadata.fromCache) {
+            setStatus(navigator.onLine ? "connecting" : "offline");
+            return;
+          }
+          initialTracker = true;
+          handlers?.applyTracker(
+            snap.docs.map((d) => mapTrackerDoc(d.data(), d.id))
+          );
+          setStatus(pendingWrites ? "saving" : "synced");
+          return;
+        }
+        snap.docChanges().forEach((change) => {
+          handlers?.applyTrackerBug(
+            mapTrackerDoc(change.doc.data(), change.doc.id),
+            change.type === "removed"
+          );
+        });
+      },
+      (err) => {
+        console.warn("[sync] tracker listener failed", err);
+        setStatus("error");
+      }
+    )
+  );
+
   let initialMeta = false;
   unsubs.push(
     onSnapshot(
@@ -302,7 +378,10 @@ async function ensureRunAndImport() {
   const local = handlers?.getLocalData();
   const hasLocal = Boolean(
     local &&
-      (Object.keys(local.saved).length || local.extra.length || local.fIssues.length)
+      (Object.keys(local.saved).length ||
+        local.extra.length ||
+        local.fIssues.length ||
+        local.tracker.length)
   );
 
   // Keep a one-time copy of this browser's data before the shared workspace
@@ -393,6 +472,44 @@ async function importLocal(local: LocalData) {
     if (++count >= 400) await commit();
   }
 
+  for (const b of local.tracker) {
+    batch.set(doc(db, "qaRuns", RUN, "tracker", safeId(b.id)), {
+      bugId: b.id,
+      seq: typeof b.seq === "number" ? b.seq : null,
+      title: b.title || "",
+      sev: b.sev || "Medium",
+      labels: Array.isArray(b.labels) ? b.labels : [],
+      status: b.status || "Open",
+      date: b.date || "",
+      desc: b.desc || "",
+      notes: b.notes || "",
+      shots: Array.isArray(b.shots) ? b.shots : [],
+      deleted: Boolean(b.deleted),
+      createdAt: b.createdAt ? Timestamp.fromMillis(b.createdAt) : serverTimestamp(),
+      updatedBy: user.email || "",
+      updatedAt: serverTimestamp(),
+    });
+    if (++count >= 400) await commit();
+  }
+
+  // Keep the human-friendly counter ahead of any imported bug numbers.
+  const maxSeq = local.tracker.reduce(
+    (max: number, b: any) => Math.max(max, typeof b.seq === "number" ? b.seq : 0),
+    0
+  );
+  if (maxSeq > 0) {
+    batch.set(
+      trackerSeqRef(),
+      {
+        seq: maxSeq,
+        updatedBy: user.email || "",
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    if (++count >= 400) await commit();
+  }
+
   batch.set(
     metaRef(),
     {
@@ -474,6 +591,67 @@ export function syncIssueDelete(id: string) {
   const ctx = dbReady();
   if (!ctx) return;
   write(deleteDoc(doc(ctx.db, "qaRuns", RUN, "issues", safeId(id))));
+}
+
+/* ===== Tracker bugs ===== */
+
+/**
+ * Write one tracker bug. Returns true when the write was queued (signed in);
+ * false when running local-only so the caller can keep it marked dirty for the
+ * next sign-in import.
+ */
+export function syncTracker(bug: any): boolean {
+  const ctx = dbReady();
+  if (!ctx) return false;
+  write(
+    setDoc(doc(ctx.db, "qaRuns", RUN, "tracker", safeId(bug.id)), {
+      bugId: bug.id,
+      seq: typeof bug.seq === "number" ? bug.seq : null,
+      title: bug.title || "",
+      sev: bug.sev || "Medium",
+      labels: Array.isArray(bug.labels) ? bug.labels : [],
+      status: bug.status || "Open",
+      date: bug.date || "",
+      desc: bug.desc || "",
+      notes: bug.notes || "",
+      shots: Array.isArray(bug.shots) ? bug.shots : [],
+      deleted: Boolean(bug.deleted),
+      createdAt: bug.createdAt ? Timestamp.fromMillis(bug.createdAt) : serverTimestamp(),
+      updatedBy: ctx.user.email || "",
+      updatedAt: serverTimestamp(),
+    })
+  );
+  return true;
+}
+
+/**
+ * Reserve the next human-friendly display number in a transaction. The
+ * transaction is serializable, so concurrent devices cannot receive the same
+ * number. Returns null when offline / signed out (the UI shows a short UUID).
+ */
+export async function nextTrackerSeq(): Promise<number | null> {
+  const ctx = dbReady();
+  if (!ctx) return null;
+  try {
+    return await runTransaction(ctx.db, async (tx) => {
+      const snap = await tx.get(trackerSeqRef());
+      const current = snap.exists() ? Number(snap.data().seq) || 0 : 0;
+      const next = current + 1;
+      tx.set(
+        trackerSeqRef(),
+        {
+          seq: next,
+          updatedBy: ctx.user.email || "",
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return next;
+    });
+  } catch (err) {
+    console.warn("[sync] could not reserve a tracker number", err);
+    return null;
+  }
 }
 
 export function syncLabels(labels: string[]) {

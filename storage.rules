@@ -1,0 +1,23 @@
+rules_version = '2';
+
+// Firebase Storage does not share functions with firestore.rules, so the
+// Aspio access check is intentionally duplicated here. Keep this in sync with
+// `isAspio()` in firestore.rules and the client-side check in src/backend.ts.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAspio() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email.lower().matches('.*@aspio[.]se$')
+          || request.auth.token.email.lower() == 'meronsolomondana@gmail.com'
+        );
+    }
+
+    // Tracker screenshots: tracker/{runId}/{bugId}/{imageId}.jpg
+    // One upload per file, readable by every signed-in Aspio teammate.
+    match /tracker/{runId}/{bugId}/{imageId} {
+      allow read, write: if isAspio();
+    }
+  }
+}

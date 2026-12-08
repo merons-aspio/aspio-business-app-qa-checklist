@@ -14,9 +14,9 @@
     "typecheck:api": "tsc --noEmit -p api/tsconfig.json",
     "check:dom": "node scripts/check-dom.mjs",
     "verify": "npm run check:dom && npm run typecheck && npm run typecheck:api",
-    "emulators": "firebase emulators:start --only auth,firestore",
-    "deploy:rules": "firebase deploy --only firestore:rules",
-    "deploy": "npm run build && firebase deploy --only hosting,firestore:rules"
+    "emulators": "firebase emulators:start --only auth,firestore,storage",
+    "deploy:rules": "firebase deploy --only firestore:rules,storage",
+    "deploy": "npm run build && firebase deploy --only hosting,firestore:rules,storage"
   },
   "devDependencies": {
     "@vercel/node": "^3.0.0",

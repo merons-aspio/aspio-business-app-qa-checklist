@@ -3,13 +3,44 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Aspio Business App | QA Checklist</title>
+<title>Aspio Business App | Bug Tracker &amp; QA Checklist</title>
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400..700;1,400..700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
 <body>
-<header class="hero"><div class="wrap">
+<header class="topbar" id="topbar">
+  <div class="tb-logo" aria-hidden="true">A</div>
+  <div class="tb-brand"><b>Aspio</b><span>Business App QA</span></div>
+  <nav class="tb-nav" aria-label="Sections">
+    <button type="button" data-tb-page="tracker" aria-pressed="true">Bug tracker</button>
+    <button type="button" data-tb-page="check" aria-pressed="false">QA checklist</button>
+  </nav>
+  <div class="tb-sp"></div>
+  <button type="button" class="tb-btn" id="topAdd" title="Log a bug (B)"><span class="tb-ic" aria-hidden="true">＋</span><span class="tb-lbl">Add bug</span><span class="tb-cnt" id="topAddCnt" hidden></span><span class="tb-kb">B</span></button>
+  <button type="button" class="tb-btn tb-ghost" id="topExport" title="Export tracker bugs"><span class="tb-ic" aria-hidden="true">⇩</span><span class="tb-lbl">Export</span></button>
+  <span class="tb-sync"><span class="tb-dot" id="topSyncDot" data-state="local"></span><span class="tb-lbl" id="topSyncTxt">Local only</span></span>
+  <button type="button" class="tb-icon" id="topTheme" aria-label="Switch to dark mode" title="Switch theme">☾</button>
+  <div class="tb-menu">
+    <button type="button" class="tb-icon tb-av" id="topAv" aria-label="Account" title="Local only">A</button>
+    <div class="tb-pop" id="topAvEmail" role="menu">
+      <div id="topAvWho">Local only</div>
+      <button type="button" id="topSign">Sign in</button>
+    </div>
+  </div>
+  <div class="tb-menu" id="topGearMenu" hidden>
+    <button type="button" class="tb-icon" id="topGear" aria-label="Admin settings" title="MCP server">⚙</button>
+    <div class="tb-pop" id="topGearPop" role="menu">
+      <div>Admin tools</div>
+      <button type="button" data-mcp-open>MCP server settings</button>
+    </div>
+  </div>
+</header>
+
+<header class="hero" id="hero" hidden><div class="wrap">
   <button class="theme" id="theme" type="button"></button>
   <span class="pill" id="heroPill">Main branch · Manual QA</span>
   <h1>Aspio Business App</h1>
@@ -19,6 +50,20 @@
   <button type="button" id="gotoDevelop" class="btn">Develop last week's changes</button>
   <button type="button" id="gotoMarketplace" class="btn">Marketplace</button>
 </div></header>
+
+<div id="pgTracker" hidden>
+<div class="tk-app" id="tkApp">
+  <div class="tk-main">
+    <div class="tk-creed"><b>Quality is our culture.</b> Log every bug while it is fresh, give it a severity and a status, and keep the team honest.</div>
+    <div class="tk-kpis" id="tkKpis"></div>
+    <div class="tk-stats" id="tkFilters"></div>
+    <div class="tk-list" id="tkList"></div>
+  </div>
+  <aside class="tk-aside" aria-label="Bug details">
+    <div class="tk-panel-in" id="tkPanel"></div>
+  </aside>
+</div>
+</div>
 
 <div id="pgCheck">
 <div class="bar"><div class="bar-in">
@@ -188,6 +233,47 @@
   <p class="hint" id="expMsg" role="status"></p>
 </div></div>
 <div class="lb" id="lb" hidden><img id="lbimg" alt="Screenshot enlarged"></div>
+
+<div class="tk-scrim" id="tkScrim" role="dialog" aria-modal="true" aria-labelledby="tkMt">
+  <div class="tk-modal">
+    <div class="tk-mh"><h2 id="tkMt">Log a bug</h2><button type="button" class="tk-icon" id="tkMx" aria-label="Close">✕</button></div>
+    <div class="tk-mb">
+      <div class="tk-fld"><label for="tkNTitle">Title</label><input id="tkNTitle" type="text" placeholder="What broke? One line." autocomplete="off"></div>
+      <div class="tk-fld"><label>Severity</label><div class="tk-sevs" id="tkNSev"></div></div>
+      <div class="tk-fld"><label>Labels</label><div class="tk-tags" id="tkNTags"></div><datalist id="tkLabels"></datalist></div>
+      <div class="tk-fld"><label for="tkNDesc">Steps and what you saw</label><textarea id="tkNDesc" placeholder="1. ...&#10;2. ...&#10;Expected: ...&#10;Actual: ..."></textarea></div>
+      <div class="tk-fld"><label>Screenshots</label><div class="tk-shots" id="tkNShots"></div><div class="tk-drop" id="tkNDrop">Drop an image here, paste it, or <button type="button" class="tk-link" id="tkNPick">browse</button><input type="file" id="tkNFile" accept="image/*" multiple hidden></div></div>
+    </div>
+    <div class="tk-mf">
+      <button type="button" class="tk-btn tk-ghost" id="tkNCancel">Cancel</button>
+      <button type="button" class="tk-btn tk-ghost" id="tkNAgain">Save &amp; add another</button>
+      <button type="button" class="tk-btn" id="tkNSave">Save bug</button>
+    </div>
+  </div>
+</div>
+
+<div class="tk-scrim" id="tkCf" role="alertdialog" aria-modal="true" aria-labelledby="tkCft">
+  <div class="tk-modal" style="max-width:420px">
+    <div class="tk-mh"><h2 id="tkCft">Discard this bug?</h2></div>
+    <div class="tk-mb"><p style="margin:0;color:var(--tk-mute)">Your draft has unsaved details. Discard it?</p></div>
+    <div class="tk-mf"><button type="button" class="tk-btn tk-ghost" id="tkCfKeep">Keep editing</button><button type="button" class="tk-btn" id="tkCfDiscard">Discard</button></div>
+  </div>
+</div>
+
+<div class="tk-scrim" id="tkExScrim" role="dialog" aria-modal="true" aria-labelledby="tkEt">
+  <div class="tk-modal">
+    <div class="tk-mh"><h2 id="tkEt">Export bugs</h2><button type="button" class="tk-icon" id="tkExX" aria-label="Close">✕</button></div>
+    <div class="tk-mb" id="tkExBody"></div>
+    <div class="tk-mf">
+      <span class="tk-exc" id="tkExCount"></span>
+      <button type="button" class="tk-btn tk-ghost" data-tk-fmt="csv" disabled>Download CSV</button>
+      <button type="button" class="tk-btn" data-tk-fmt="pdf" disabled>Download PDF</button>
+    </div>
+  </div>
+</div>
+
+<div class="tk-toast" id="tkToast" role="status" aria-live="polite"></div>
+
 <div id="printArea"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

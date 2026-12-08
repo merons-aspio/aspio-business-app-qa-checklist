@@ -7,6 +7,11 @@ import {
   persistentMultipleTabManager,
   type Firestore,
 } from "firebase/firestore";
+import {
+  connectStorageEmulator,
+  getStorage,
+  type FirebaseStorage,
+} from "firebase/storage";
 
 const env = import.meta.env;
 
@@ -35,9 +40,14 @@ export const useEmulators =
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
 let db: Firestore | null = null;
+let storage: FirebaseStorage | null = null;
 
 /** Lazily initialise Firebase so the app still works with no config. */
-export function getFirebase(): { auth: Auth; db: Firestore } | null {
+export function getFirebase(): {
+  auth: Auth;
+  db: Firestore;
+  storage: FirebaseStorage | null;
+} | null {
   if (!firebaseEnabled) return null;
   if (!app) {
     try {
@@ -49,6 +59,22 @@ export function getFirebase(): { auth: Auth; db: Firestore } | null {
         }),
       });
 
+      // Storage is optional: a project without a bucket (or on a plan that
+      // cannot provision one) must not stop the checklist/tracker from loading.
+      // When it is unavailable, tracker screenshots simply stay on this device.
+      let nextStorage: FirebaseStorage | null = null;
+      try {
+        nextStorage = getStorage(nextApp);
+        if (useEmulators) {
+          connectStorageEmulator(nextStorage, "127.0.0.1", 9199);
+        }
+      } catch (err) {
+        console.warn(
+          "[firebase] Storage unavailable; tracker screenshots will stay on this device.",
+          err
+        );
+      }
+
       if (useEmulators) {
         connectAuthEmulator(nextAuth, "http://127.0.0.1:9099", {
           disableWarnings: true,
@@ -59,11 +85,12 @@ export function getFirebase(): { auth: Auth; db: Firestore } | null {
       app = nextApp;
       auth = nextAuth;
       db = nextDb;
+      storage = nextStorage;
     } catch (err) {
       console.error("[firebase] could not initialise", err);
       return null;
     }
   }
   if (!auth || !db) return null;
-  return { auth, db };
+  return { auth, db, storage };
 }

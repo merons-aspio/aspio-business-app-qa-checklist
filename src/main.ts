@@ -6,8 +6,26 @@
  * flow that tie those modules together.
  */
 import "./app.css";
-import { initBackend } from "./backend";
+import "./tracker.css";
 import {
+  initBackend,
+  onAccount,
+  requestSignIn,
+  requestSignOut,
+  setBeforeSignOut,
+  type AccountState,
+} from "./backend";
+import {
+  applyTrackerBug,
+  applyTrackerBugs,
+  clearTrackerCache,
+  flushTracker,
+  getLocalBugs,
+  initTracker,
+  renderTracker,
+} from "./tracker";
+import {
+  stopSync,
   syncBug,
   syncBugDelete,
   syncIssue,
@@ -23,6 +41,7 @@ import { FEAT } from "./data/features";
 import { LAST } from "./data/last-week";
 import { MARKETPLACE, MGRP, MGSUB } from "./data/marketplace";
 import { $, esc, hue, stepsOf } from "./lib/dom";
+import { isMcpAdmin } from "./mcp";
 import {
   addImgs,
   fillThumbs,
@@ -112,10 +131,12 @@ $("#mchips").addEventListener("click",e=>{const b=e.target.closest(".chip");if(!
 ["#mq","#mmod","#mpri"].forEach(s=>$(s).addEventListener("input",renderMarketplace));
 [...new Set(DATA.cases.map(c=>c.module))].sort().forEach(m=>{const o=document.createElement("option");o.textContent=m;$("#mod").appendChild(o)});
 const root=document.documentElement;
-function applyTheme(t){root.dataset.theme=t;$("#theme").textContent=t==="dark"?"☀ Light mode":"☾ Dark mode";$("#theme").setAttribute("aria-label","Switch to "+(t==="dark"?"light":"dark")+" mode")}
+function applyTheme(t){root.dataset.theme=t;$("#theme").textContent=t==="dark"?"☀ Light mode":"☾ Dark mode";$("#theme").setAttribute("aria-label","Switch to "+(t==="dark"?"light":"dark")+" mode");const tt=$("#topTheme");if(tt){tt.textContent=t==="dark"?"☀":"☾";tt.setAttribute("aria-label","Switch to "+(t==="dark"?"light":"dark")+" mode")}}
 let th=null;try{th=localStorage.getItem("aspio-qa-theme")}catch(e){}
 applyTheme(th||"light");
-$("#theme").onclick=()=>{const t=root.dataset.theme==="dark"?"light":"dark";applyTheme(t);try{localStorage.setItem("aspio-qa-theme",t)}catch(e){}};
+const toggleTheme=()=>{const t=root.dataset.theme==="dark"?"light":"dark";applyTheme(t);try{localStorage.setItem("aspio-qa-theme",t)}catch(e){}};
+$("#theme").onclick=toggleTheme;
+$("#topTheme").onclick=toggleTheme;
 $("#next").onclick=()=>goNext(null);
 let all=false;$("#toggleAll").onclick=()=>{all=!all;document.querySelectorAll<any>(".card").forEach(c=>open(c,all));$("#toggleAll").textContent=all?"Collapse all":"Expand all"};
 /* ===== Screenshot capture + lightbox ===== */
@@ -290,19 +311,28 @@ const mrows=()=>MARKETPLACE.filter(i=>includeRow(i.id)).map(i=>({id:i.id,module:
 function fillExpLabels(){const u=[...new Set(fIssues.flatMap(b=>b.labels))].sort(),el=$("#expLabel");el.innerHTML='<option value="">Any label</option>'+u.map(l=>`<option>${esc(l)}</option>`).join("")}
 $("#useFeat").onchange=()=>drawScope();$("#expLabel").onchange=()=>refreshExp();
 /* ===== Page navigation ===== */
+const STATUS_TEXT: Record<string,string>={local:"Local only",connecting:"Connecting…",synced:"Synced",saving:"Saving…",offline:"Offline",error:"Sync error"};
+function setHeaderStatus(s){const d=$("#topSyncDot"),t=$("#topSyncTxt");if(d)d.dataset.state=s;if(t)t.textContent=STATUS_TEXT[s]||"Local only"}
+function setHeaderNav(p){document.querySelectorAll<any>("[data-tb-page]").forEach(b=>{const on=b.dataset.tbPage==="tracker"?p==="tracker":p!=="tracker"&&p!=="mcp";b.setAttribute("aria-pressed",String(on))})}
+function pageFromHash(){const h=location.hash;return h==="#features"?"features":h==="#lastweek"?"lastweek":h==="#develop"?"develop":h==="#marketplace"?"marketplace":h==="#tracker"||h===""||h==="#"? "tracker":"check"}
 function showPage(p){curPage=p;
+ $("#pgTracker").hidden=p!=="tracker";
  $("#pgCheck").hidden=p!=="check";
  $("#pgFeat").hidden=p!=="features";
  $("#pgLast").hidden=p!=="lastweek";
  $("#pgDevelop").hidden=p!=="develop";
  $("#pgMarketplace").hidden=p!=="marketplace";
+ const hero=document.getElementById("hero");if(hero)hero.hidden=p==="tracker";
+ if(p!=="tracker"){["tkScrim","tkExScrim","tkCf"].forEach(id=>document.getElementById(id)?.classList.remove("show"))}
+ setHeaderNav(p);
  // pgMcp is managed by mcp.ts; hide it whenever a non-mcp page is selected.
  const pgMcp=document.getElementById("pgMcp");if(pgMcp&&p!=="mcp")pgMcp.hidden=true;
  document.querySelectorAll<any>(".tabs button").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.tab===p)));
  $("#heroP").innerHTML=p==="features"?"Test what's new. Tick the basics, then log every bug, content issue or idea with labels.":p==="lastweek"?"Last week's changes - run the tracked test cards for changes landing on main.":p==="develop"?"Develop branch - run the tracked test cards for origin/develop.":p==="marketplace"?"Marketplace - run the tracked test cards for deals, favorites, booking, reviews, search, and localization.":"Tap <b>Pass</b> or <b>Fail</b> on each test. Open a card only when you need the steps or want to leave a note.";
  window.scrollTo({top:0});
- if(p==="check")render();else if(p==="features")drawFeatList();else if(p==="lastweek")renderLast();else if(p==="develop")renderDevelop();else if(p==="marketplace")renderMarketplace()}
+ if(p==="tracker")renderTracker();else if(p==="check")render();else if(p==="features")drawFeatList();else if(p==="lastweek")renderLast();else if(p==="develop")renderDevelop();else if(p==="marketplace")renderMarketplace()}
 document.querySelectorAll<any>(".tabs button").forEach(b=>b.onclick=()=>{const t=b.dataset.tab;try{location.hash=t==="features"?"features":"check"}catch(e){}showPage(t)});
+document.querySelectorAll<any>("[data-tb-page]").forEach(b=>b.onclick=()=>{const t=b.dataset.tbPage==="tracker"?"tracker":"check";try{location.hash=t==="tracker"?"#tracker":"#checklist"}catch(e){}showPage(t)});
 $("#gotoLast").onclick=()=>{try{location.hash="#lastweek"}catch(e){}showPage("lastweek")};
 $("#gotoDevelop").onclick=()=>{try{location.hash="#develop"}catch(e){}showPage("develop")};
 $("#gotoMarketplace").onclick=()=>{try{location.hash="#marketplace"}catch(e){}showPage("marketplace")};
@@ -315,8 +345,9 @@ $("#mNext").onclick=()=>mNext(null);
 $("#exp3").onclick=()=>openExp();
 $("#exp4").onclick=()=>openExp();
 $("#expMarketplace").onclick=()=>openExp();
-window.addEventListener("hashchange",()=>{const h=location.hash;showPage(h==="#features"?"features":h==="#lastweek"?"lastweek":h==="#develop"?"develop":h==="#marketplace"?"marketplace":"check")});
-drawFeatList();drawFeat();showPage(location.hash==="#features"?"features":location.hash==="#lastweek"?"lastweek":location.hash==="#develop"?"develop":location.hash==="#marketplace"?"marketplace":"check");
+window.addEventListener("hashchange",()=>showPage(pageFromHash()));
+initTracker();
+drawFeatList();drawFeat();showPage(pageFromHash());
 /* ===== Export / print ===== */
 const SCOPES: Array<[string,string,(s:string)=>boolean]>=[["all","All tests",()=>true],["Not tested","Not tested",s=>s==="Not tested"],["Passed","Passed",s=>s==="Passed"],["Failed","Failed",s=>s==="Failed"],["Blocked","Blocked",s=>s==="Blocked"],["attn","Failed + Blocked",s=>s==="Failed"||s==="Blocked"],["Not applicable","N/A",s=>s==="Not applicable"]];
 let scope="all",useF=false;
@@ -531,11 +562,86 @@ function applyRemoteMeta(meta: Record<string, any>) {
   }
 }
 
+/* ===== Shared header: account, menus, sign-out flush ===== */
+let headerAccount: AccountState | null = null;
+const closeHeaderMenus = () => {
+  $("#topAvEmail")?.classList.remove("show");
+  $("#topGearPop")?.classList.remove("show");
+};
+onAccount((state) => {
+  headerAccount = state;
+  const email = state.user?.email || "";
+  const name = email.split("@")[0] || "";
+  const fallback = state.enabled ? (state.localMode ? "Local only" : "Not signed in") : "Local only";
+  const av = $("#topAv");
+  if (av) {
+    av.textContent = (name || "A").slice(0, 1).toUpperCase();
+    av.title = email || fallback;
+    av.setAttribute("aria-label", email || fallback);
+  }
+  const who = $("#topAvWho");
+  if (who) who.textContent = email || fallback;
+  const sign = $("#topSign");
+  if (sign) {
+    sign.hidden = !state.enabled;
+    sign.textContent = state.user && !state.localMode ? "Sign out" : "Sign in";
+  }
+  const gearMenu = $("#topGearMenu");
+  if (gearMenu) {
+    gearMenu.hidden = !isMcpAdmin(state.user);
+    if (gearMenu.hidden) $("#topGearPop")?.classList.remove("show");
+  }
+});
+$("#topAv")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("#topGearPop")?.classList.remove("show");
+  $("#topAvEmail")?.classList.toggle("show");
+});
+$("#topSign")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  closeHeaderMenus();
+  if (headerAccount?.user && !headerAccount.localMode) requestSignOut();
+  else requestSignIn();
+});
+$("#topGear")?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("#topAvEmail")?.classList.remove("show");
+  $("#topGearPop")?.classList.toggle("show");
+});
+$("#topGearPop")?.addEventListener("click", (e) => {
+  if (!(e.target as HTMLElement).closest("[data-mcp-open]")) return;
+  closeHeaderMenus();
+  const tab = [...document.querySelectorAll<HTMLButtonElement>(".tabs button")].find((b) =>
+    (b.textContent || "").includes("MCP")
+  );
+  if (!tab) return;
+  tab.click();
+  curPage = "mcp";
+  const hero = document.getElementById("hero");
+  if (hero) hero.hidden = true;
+  setHeaderNav("mcp");
+});
+document.addEventListener("click", (e) => {
+  if (!(e.target as HTMLElement).closest(".tb-menu")) closeHeaderMenus();
+});
+setBeforeSignOut(async () => {
+  try {
+    await flushTracker();
+  } finally {
+    // Stop listeners before clearing the cache so a late snapshot cannot
+    // repopulate team bugs after sign-out.
+    stopSync();
+    clearTrackerCache();
+  }
+});
+setHeaderStatus("local");
+
 void initBackend({
   getLocalData: () => ({
     saved,
     extra,
     fIssues,
+    tracker: getLocalBugs(),
     labels: LAB,
     meta: {
       featureName: $("#fName").value,
@@ -550,9 +656,11 @@ void initBackend({
   applyTest: applyRemoteTest,
   applyBugs: applyRemoteBugs,
   applyIssues: applyRemoteIssues,
+  applyTracker: applyTrackerBugs,
+  applyTrackerBug,
   applyLabels: applyRemoteLabels,
   applyMeta: applyRemoteMeta,
-  onStatus: () => {},
+  onStatus: (s) => setHeaderStatus(s),
   onNotice: () => {},
 });
 

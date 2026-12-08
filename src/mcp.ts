@@ -154,7 +154,7 @@ function showMcpPanel(): void {
   // NOTE: This list must stay in sync with the page IDs managed in main.ts.
   // If a new page is added in main.ts, add its ID here too, or the new panel
   // will stay visible underneath the MCP tab.
-  ["pgCheck", "pgFeat", "pgLast", "pgDevelop", "pgMarketplace"].forEach((id) => {
+  ["pgTracker", "pgCheck", "pgFeat", "pgLast", "pgDevelop", "pgMarketplace"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = true;
   });
